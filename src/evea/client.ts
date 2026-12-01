@@ -1,5 +1,5 @@
-import { createWriteStream, existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { EveaSession } from "../storage/session.js";
@@ -166,8 +166,74 @@ export class MoodleClient {
     const nodeStream = Readable.fromWeb(res.body as unknown as import("node:stream/web").ReadableStream);
     await pipeline(nodeStream, createWriteStream(destPath));
 
-    const { statSync } = await import("node:fs");
     const sizeBytes = statSync(destPath).size;
     return { path: destPath, sizeBytes, contentType };
+  }
+
+  /**
+   * Sube un archivo local al área temporal de borrador (draft) de Moodle
+   * usando el endpoint oficial webservice/upload.php (el mismo de Moodle Mobile).
+   */
+  async uploadDraftFile(
+    localFilePath: string,
+    overrideFileName?: string
+  ): Promise<{ itemid: number; filename: string; filepath: string; filesize: number }> {
+    await globalLimiter.acquire();
+
+    if (!existsSync(localFilePath)) {
+      throw new Error(`El archivo local no existe: ${localFilePath}`);
+    }
+
+    const buffer = readFileSync(localFilePath);
+    const filename = overrideFileName?.trim() || basename(localFilePath);
+    const form = new FormData();
+    form.append("token", this.session.token);
+    form.append("filearea", "draft");
+    form.append("itemid", "0");
+    form.append("file", new Blob([buffer]), filename);
+
+    const url = `${this.session.baseUrl}/webservice/upload.php`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "User-Agent": "utmach-mcp/0.2.0" },
+      body: form,
+    });
+
+    if (!res.ok) {
+      throw new MoodleApiError(
+        `Error HTTP ${res.status} al subir archivo a webservice/upload.php`,
+        `http_${res.status}`,
+        undefined,
+        this.session.siteAlias
+      );
+    }
+
+    const data = (await res.json()) as unknown;
+    if (data && typeof data === "object" && "error" in data) {
+      const errObj = data as { error: string; errorcode?: string };
+      throw new MoodleApiError(
+        `Error de Moodle al subir archivo (${errObj.errorcode ?? "upload_error"}): ${errObj.error}`,
+        errObj.errorcode,
+        undefined,
+        this.session.siteAlias
+      );
+    }
+
+    if (!Array.isArray(data) || data.length === 0 || !data[0]?.itemid) {
+      throw new MoodleApiError(
+        "Respuesta inesperada de webservice/upload.php (no devolvió itemid de borrador).",
+        "invalid_upload_response",
+        undefined,
+        this.session.siteAlias
+      );
+    }
+
+    const uploaded = data[0] as { itemid: number; filename: string; filepath?: string };
+    return {
+      itemid: uploaded.itemid,
+      filename: uploaded.filename || filename,
+      filepath: uploaded.filepath || "/",
+      filesize: buffer.length,
+    };
   }
 }

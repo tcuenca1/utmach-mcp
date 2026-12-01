@@ -8,25 +8,31 @@ import {
 } from "../combined/service.js";
 import {
   checkEveaChanges,
+  downloadEveaMaterials,
+  getEveaCalendar,
   getEveaGrades,
   getEveaStatus,
   getEveaTaskDetail,
   listEveaAnnouncements,
   listEveaCourses,
   listEveaMaterials,
+  listEveaQuizzes,
   listEveaTasks,
   readEveaMaterial,
+  uploadEveaSubmission,
 } from "../evea/service.js";
 import {
   getSiutmachAttendance,
   getSiutmachGrades,
   getSiutmachSchedule,
   getSiutmachStatus,
+  getSiutmachSyllabusTracking,
+  submitSiutmachSyllabusTracking,
 } from "../siutmach/service.js";
 
 const server = new McpServer({
   name: "utmach-mcp",
-  version: "0.1.0",
+  version: "0.2.0",
 });
 
 const siteParam = z
@@ -238,6 +244,97 @@ server.tool(
   }
 );
 
+// 10. evea_list_quizzes
+server.tool(
+  "evea_list_quizzes",
+  "Lista los cuestionarios y lecciones (quizzes) de EVEA Moodle con fechas de apertura/cierre, tiempo límite, intentos usados, estado y calificación.",
+  {
+    site: siteParam,
+    courseId: z.number().int().optional().describe("ID opcional de un curso específico."),
+    includeFinished: z
+      .boolean()
+      .optional()
+      .describe("Si es false, omite cuestionarios ya finalizados (default: true)."),
+    refresh: refreshParam,
+  },
+  async (args) => {
+    try {
+      return jsonResponse(await listEveaQuizzes(args));
+    } catch (err) {
+      return errorResponse(err);
+    }
+  }
+);
+
+// 11. evea_get_calendar
+server.tool(
+  "evea_get_calendar",
+  "Devuelve el calendario de eventos próximos en EVEA Moodle (tareas, cuestionarios, talleres) dentro de los próximos N días.",
+  {
+    site: siteParam,
+    daysAhead: z.number().int().min(1).max(90).optional().describe("Días hacia adelante a consultar (default: 14)."),
+    limit: z.number().int().min(1).max(50).optional().describe("Máximo de eventos a devolver (default: 30)."),
+    refresh: refreshParam,
+  },
+  async (args) => {
+    try {
+      return jsonResponse(await getEveaCalendar(args));
+    } catch (err) {
+      return errorResponse(err);
+    }
+  }
+);
+
+// 12. evea_download_materials
+server.tool(
+  "evea_download_materials",
+  "Descarga en lote todos los materiales de un curso o de una unidad específica a una carpeta local elegida por el usuario, con opción de generar copias .md para estudiar.",
+  {
+    site: siteParam,
+    courseId: z.number().int().describe("ID del curso (obtenido con evea_list_courses)."),
+    destDir: z.string().min(1).describe("Ruta de carpeta local donde guardar los materiales descargados."),
+    sectionQuery: z.string().optional().describe("Filtro opcional por unidad o tema (ej. 'Unidad 2')."),
+    convertToMarkdown: z
+      .boolean()
+      .optional()
+      .describe("Si es true, crea además un archivo .md con el texto extraído junto a cada PDF/DOCX/PPTX (default: false)."),
+    refresh: refreshParam,
+  },
+  async (args) => {
+    try {
+      return jsonResponse(await downloadEveaMaterials(args));
+    } catch (err) {
+      return errorResponse(err);
+    }
+  }
+);
+
+// 13. evea_upload_submission (Escritura controlada opt-in)
+server.tool(
+  "evea_upload_submission",
+  "Sube un archivo local a una tarea de EVEA Moodle. Requiere UTMACH_ALLOW_WRITE=1 y confirmación obligatoria en 2 pasos (primero llamar SIN confirmationCode para vista previa; luego con el código tras autorización explícita del usuario). Guarda en borrador por defecto.",
+  {
+    site: siteParam,
+    assignId: z.number().int().describe("ID de la tarea (assignId) obtenido con evea_list_tasks."),
+    filePath: z.string().min(1).describe("Ruta absoluta del archivo local a subir."),
+    confirmationCode: z
+      .string()
+      .optional()
+      .describe("Código de confirmación devuelto por la llamada de vista previa. Omitir en el primer paso."),
+    submitForGrading: z
+      .boolean()
+      .optional()
+      .describe("Si es true, envía definitivamente para calificar; si es false (default), guarda en modo borrador."),
+  },
+  async (args) => {
+    try {
+      return jsonResponse(await uploadEveaSubmission(args));
+    } catch (err) {
+      return errorResponse(err);
+    }
+  }
+);
+
 // ---------- SIUTMACH (Fase 2) ----------
 
 // 10. siutmach_status
@@ -298,7 +395,7 @@ server.tool(
   }
 );
 
-// 13. siutmach_get_grades
+// 17. siutmach_get_grades
 server.tool(
   "siutmach_get_grades",
   "Consulta calificaciones oficiales en SIUTMACH: notas parciales del semestre actual (Parcial 1/2, 70%, examen y componentes) y/o historial académico completo con progreso en la malla.",
@@ -316,6 +413,54 @@ server.tool(
   async (args) => {
     try {
       return jsonResponse(await getSiutmachGrades(args));
+    } catch (err) {
+      return errorResponse(err);
+    }
+  }
+);
+
+// 18. siutmach_get_syllabus_tracking
+server.tool(
+  "siutmach_get_syllabus_tracking",
+  "Consulta las asignaturas donde el estudiante es responsable del Seguimiento al Sílabo en SIUTMACH, listando unidades, clases, fechas, estado registrado y cuáles clases están habilitadas para evaluar.",
+  {
+    scodigo: z.number().int().optional().describe("Código opcional de sílabo (scodigo) para consultar una materia específica."),
+    onlyPending: z
+      .boolean()
+      .optional()
+      .describe("Si es true, devuelve solo las clases aún no evaluadas (default: false)."),
+    refresh: refreshParam,
+  },
+  async (args) => {
+    try {
+      return jsonResponse(await getSiutmachSyllabusTracking(args));
+    } catch (err) {
+      return errorResponse(err);
+    }
+  }
+);
+
+// 19. siutmach_submit_syllabus_tracking (Escritura controlada opt-in)
+server.tool(
+  "siutmach_submit_syllabus_tracking",
+  "Registra el seguimiento de cumplimiento de una clase en SIUTMACH (SI/NO). Requiere UTMACH_ALLOW_WRITE=1 y confirmación obligatoria en 2 pasos (primero llamar SIN confirmationCode para vista previa; luego con el código tras autorización explícita del estudiante). Nunca asume SI por defecto.",
+  {
+    scodigo: z.number().int().describe("Código del sílabo (obtenido con siutmach_get_syllabus_tracking)."),
+    ccodigo: z.number().int().describe("Código de la clase (obtenido con siutmach_get_syllabus_tracking)."),
+    complied: z.boolean().describe("true = SI se dictó la clase; false = NO se dictó (exige observation)."),
+    observation: z.string().optional().describe("Observación (obligatoria si complied es false)."),
+    unitCompliedContents: z.boolean().optional().describe("Solo si isEndOfUnit=true: cumplimiento de contenidos de la unidad."),
+    unitCompliedObjectives: z.boolean().optional().describe("Solo si isEndOfUnit=true: cumplimiento de objetivos de la unidad."),
+    unitCompliedResults: z.boolean().optional().describe("Solo si isEndOfUnit=true: cumplimiento de resultados de la unidad."),
+    unitObservation: z.string().optional().describe("Observación opcional de cierre de unidad."),
+    confirmationCode: z
+      .string()
+      .optional()
+      .describe("Código de confirmación devuelto por la vista previa. Omitir en el primer paso."),
+  },
+  async (args) => {
+    try {
+      return jsonResponse(await submitSiutmachSyllabusTracking(args));
     } catch (err) {
       return errorResponse(err);
     }

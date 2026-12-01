@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { CACHE_TTL_MS, withCache } from "../storage/cache.js";
 import { SiutmachClient } from "./client.js";
 
@@ -620,5 +621,322 @@ export async function getSiutmachGrades(params: {
     scope,
     current,
     history,
+  };
+}
+
+// ---------- 5. siutmach_get_syllabus_tracking (Solo lectura) ----------
+
+interface RawSeguimientoAsignado {
+  dcodigo: number;
+  scodigo: number;
+  sestado: string;
+  anumeracion?: string;
+  asignatura: string;
+  curso: string;
+  seccion: string;
+  docente: string;
+  carrera: string;
+  plectivo: string;
+}
+
+interface RawContenidoSyllabus {
+  ucodigo: number;
+  utitulo: string;
+  uorden: number;
+  scodigo: number;
+  utexto: string;
+  tcodigo: number;
+  ttitulo: string;
+  fechaclase: string;
+  ccodigo: number;
+  ctipdescripcion?: string;
+  ctitulo: string;
+  segcumple?: string | null;
+  segobservacion?: string | null;
+  segfechahora?: string | null;
+  finunidad?: number | null;
+  habilitado?: number;
+}
+
+export interface SyllabusClassItem {
+  ccodigo: number;
+  ucodigo: number;
+  unitTitle: string;
+  unitName: string;
+  topicTitle: string;
+  classDate: string;
+  modality: string;
+  classContent: string;
+  recordedCompliance: string | null;
+  recordedObservation: string | null;
+  recordedAt: string | null;
+  enabledToSubmit: boolean;
+  isEndOfUnit: boolean;
+}
+
+export async function getSiutmachSyllabusTracking(params: {
+  scodigo?: number;
+  onlyPending?: boolean;
+  refresh?: boolean;
+}) {
+  const client = SiutmachClient.fromSavedSession();
+  const onlyPending = params.onlyPending ?? false;
+
+  const { data, fromCache, cachedAt } = await withCache(
+    `siutmach_syllabus_tracking_${params.scodigo ?? "all"}`,
+    CACHE_TTL_MS.siutmachAttendance,
+    Boolean(params.refresh),
+    async () => {
+      const assignedRes = await client.postJson<{
+        seguimiento?: RawSeguimientoAsignado[];
+        success?: boolean;
+      }>("/academico/contenidos/obtenerseguimientosasignadosxestudiante", {
+        page: 1,
+        start: 0,
+        limit: 50,
+      });
+
+      const assigned = (assignedRes.seguimiento ?? []).filter((a) =>
+        params.scodigo ? a.scodigo === params.scodigo : a.sestado === "A"
+      );
+
+      const subjects = [];
+      for (const a of assigned) {
+        const contRes = await client.postJson<{ contenidos?: RawContenidoSyllabus[] }>(
+          "/academico/contenidos/obtenercontenidosxsyllabus",
+          { scodigo: a.scodigo, page: 1, start: 0, limit: 200 }
+        );
+
+        const classes: SyllabusClassItem[] = (contRes.contenidos ?? []).map((c) => ({
+          ccodigo: c.ccodigo,
+          ucodigo: c.ucodigo,
+          unitTitle: c.utitulo,
+          unitName: c.utexto,
+          topicTitle: c.ttitulo,
+          classDate: c.fechaclase,
+          modality: c.ctipdescripcion ?? "PRESENCIAL",
+          classContent: c.ctitulo,
+          recordedCompliance: c.segcumple && c.segcumple.trim() ? c.segcumple.trim() : null,
+          recordedObservation: c.segobservacion && c.segobservacion.trim() ? c.segobservacion.trim() : null,
+          recordedAt: c.segfechahora && c.segfechahora.trim() ? c.segfechahora.trim() : null,
+          enabledToSubmit: c.habilitado === 1,
+          isEndOfUnit: c.finunidad === 1,
+        }));
+
+        const completedCount = classes.filter((c) => c.recordedCompliance !== null).length;
+        const pendingEnabledCount = classes.filter(
+          (c) => c.recordedCompliance === null && c.enabledToSubmit
+        ).length;
+
+        subjects.push({
+          scodigo: a.scodigo,
+          subject: a.asignatura.trim(),
+          course: a.curso.trim(),
+          section: a.seccion.trim(),
+          teacher: a.docente.trim(),
+          period: a.plectivo.trim(),
+          totalClasses: classes.length,
+          completedCount,
+          pendingEnabledCount,
+          classes,
+        });
+      }
+
+      return subjects;
+    }
+  );
+
+  const formatted = data.map((s) => ({
+    ...s,
+    classes: onlyPending
+      ? s.classes.filter((c) => c.recordedCompliance === null)
+      : s.classes,
+  }));
+
+  return {
+    fromCache,
+    cachedAt,
+    totalAssignedSubjects: formatted.length,
+    subjects: formatted,
+  };
+}
+
+// ---------- 6. siutmach_submit_syllabus_tracking (Escritura controlada opt-in) ----------
+
+interface PendingSyllabusConfirmation {
+  code: string;
+  scodigo: number;
+  ccodigo: number;
+  ucodigo: number;
+  isEndOfUnit: boolean;
+  complied: boolean;
+  observation: string;
+  unitCompliedContents?: boolean;
+  unitCompliedObjectives?: boolean;
+  unitCompliedResults?: boolean;
+  unitObservation: string;
+  expiresAt: number;
+}
+
+const pendingSyllabusConfirmations = new Map<string, PendingSyllabusConfirmation>();
+
+function isSiutmachWriteEnabled(): boolean {
+  const val = process.env.UTMACH_ALLOW_WRITE?.trim().toLowerCase();
+  return val === "1" || val === "true" || val === "yes";
+}
+
+export async function submitSiutmachSyllabusTracking(params: {
+  scodigo: number;
+  ccodigo: number;
+  complied: boolean;
+  observation?: string;
+  unitCompliedContents?: boolean;
+  unitCompliedObjectives?: boolean;
+  unitCompliedResults?: boolean;
+  unitObservation?: string;
+  confirmationCode?: string;
+}) {
+  if (!isSiutmachWriteEnabled()) {
+    throw new Error(
+      'La escritura en SIUTMACH está desactivada por seguridad. Para habilitarla, agrega `"env": { "UTMACH_ALLOW_WRITE": "1" }` al servidor "utmach" en tu mcp_config.json y reinicia tu agente.'
+    );
+  }
+
+  const observation = (params.observation ?? "").trim();
+  if (!params.complied && observation.length === 0) {
+    throw new Error(
+      "Cuando complied=false ('NO'), SIUTMACH exige una observación explicando el motivo (parámetro observation)."
+    );
+  }
+
+  // Consultar estado fresco real en SIUTMACH antes de simular o enviar
+  const tracking = await getSiutmachSyllabusTracking({
+    scodigo: params.scodigo,
+    onlyPending: false,
+    refresh: true,
+  });
+
+  const subject = tracking.subjects.find((s) => s.scodigo === params.scodigo);
+  if (!subject) {
+    throw new Error(`No tienes asignado el seguimiento del sílabo con scodigo=${params.scodigo}.`);
+  }
+
+  const cls = subject.classes.find((c) => c.ccodigo === params.ccodigo);
+  if (!cls) {
+    throw new Error(`No se encontró la clase ccodigo=${params.ccodigo} en "${subject.subject}".`);
+  }
+
+  if (cls.recordedCompliance !== null) {
+    throw new Error(
+      `Esta clase (${cls.classDate} - ${cls.topicTitle}) ya fue evaluada previamente como "${cls.recordedCompliance}" el ${cls.recordedAt ?? "-"}.`
+    );
+  }
+
+  if (!cls.enabledToSubmit) {
+    throw new Error(
+      `La clase (${cls.classDate} - ${cls.topicTitle}) aún no está habilitada por SIUTMACH para registrar seguimiento (habilitado=0).`
+    );
+  }
+
+  const unitCompliedContents = params.unitCompliedContents ?? params.complied;
+  const unitCompliedObjectives = params.unitCompliedObjectives ?? params.complied;
+  const unitCompliedResults = params.unitCompliedResults ?? params.complied;
+  const unitObservation = (params.unitObservation ?? "").trim();
+
+  // Paso 1: Vista previa obligatoria
+  if (!params.confirmationCode) {
+    const code = randomBytes(4).toString("hex").toUpperCase();
+    pendingSyllabusConfirmations.set(code, {
+      code,
+      scodigo: params.scodigo,
+      ccodigo: params.ccodigo,
+      ucodigo: cls.ucodigo,
+      isEndOfUnit: cls.isEndOfUnit,
+      complied: params.complied,
+      observation,
+      unitCompliedContents,
+      unitCompliedObjectives,
+      unitCompliedResults,
+      unitObservation,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+
+    return {
+      status: "confirmation_required",
+      message:
+        "SIMULACIÓN COMPLETADA (no se ha guardado nada en SIUTMACH). Muestra estos datos al estudiante y pide su confirmación explícita antes de volver a llamar con confirmationCode.",
+      confirmationCode: code,
+      expiresInSeconds: 300,
+      preview: {
+        subject: subject.subject,
+        teacher: subject.teacher,
+        unit: `${cls.unitTitle} — ${cls.unitName}`,
+        classDate: cls.classDate,
+        topic: cls.topicTitle,
+        classContent: cls.classContent,
+        ccodigo: cls.ccodigo,
+        decision: params.complied ? "SI (1)" : "NO (0)",
+        observation: observation || "(ninguna)",
+        isEndOfUnit: cls.isEndOfUnit,
+        unitClosureFields: cls.isEndOfUnit
+          ? {
+              contents: unitCompliedContents ? "SI (1)" : "NO (0)",
+              objectives: unitCompliedObjectives ? "SI (1)" : "NO (0)",
+              results: unitCompliedResults ? "SI (1)" : "NO (0)",
+              unitObservation: unitObservation || "(ninguna)",
+            }
+          : null,
+      },
+    };
+  }
+
+  // Paso 2: Verificar confirmationCode exacto
+  const pending = pendingSyllabusConfirmations.get(params.confirmationCode.trim().toUpperCase());
+  if (!pending) {
+    throw new Error(
+      "confirmationCode inválido o ya utilizado. Ejecuta primero sin confirmationCode para generar una nueva vista previa."
+    );
+  }
+  if (Date.now() > pending.expiresAt) {
+    pendingSyllabusConfirmations.delete(pending.code);
+    throw new Error("confirmationCode expirado (>5 min). Genera una nueva vista previa.");
+  }
+  if (
+    pending.scodigo !== params.scodigo ||
+    pending.ccodigo !== params.ccodigo ||
+    pending.complied !== params.complied ||
+    pending.observation !== observation
+  ) {
+    throw new Error(
+      "Los parámetros no coinciden con la vista previa confirmada. Genera una nueva vista previa."
+    );
+  }
+
+  pendingSyllabusConfirmations.delete(pending.code);
+
+  const client = SiutmachClient.fromSavedSession();
+  const payload: Record<string, string | number> = {
+    ccodigo: pending.ccodigo,
+    segcumple: pending.complied ? 1 : 0,
+    segobservacion: pending.observation,
+    ucodigo: pending.isEndOfUnit ? pending.ucodigo : 0,
+    segcumplecu: pending.isEndOfUnit ? (pending.unitCompliedContents ? 1 : 0) : "",
+    segcumpleou: pending.isEndOfUnit ? (pending.unitCompliedObjectives ? 1 : 0) : "",
+    segcumpleru: pending.isEndOfUnit ? (pending.unitCompliedResults ? 1 : 0) : "",
+    segobservacionu: pending.isEndOfUnit ? pending.unitObservation : "",
+  };
+
+  const resp = await client.postJson<{ success?: boolean; msg?: string }>(
+    "/academico/contenidos/guardarseguimiento",
+    payload
+  );
+
+  return {
+    status: resp.success === false ? "error" : "saved",
+    subject: subject.subject,
+    classDate: cls.classDate,
+    topic: cls.topicTitle,
+    decision: pending.complied ? "SI" : "NO",
+    serverResponse: resp,
   };
 }

@@ -10,6 +10,8 @@ export const CACHE_TTL_MS = {
   announcements: 60 * 60 * 1000,              // 1h
   tasks: 15 * 60 * 1000,                      // 15m
   taskDetail: 15 * 60 * 1000,                 // 15m
+  quizzes: 15 * 60 * 1000,                    // 15m
+  calendar: 15 * 60 * 1000,                   // 15m
   siteInfo: 60 * 60 * 1000,                   // 1h
   siutmachSchedule: 7 * 24 * 60 * 60 * 1000,  // 7 días
   siutmachHistory: 24 * 60 * 60 * 1000,       // 24h

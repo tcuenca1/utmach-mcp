@@ -99,28 +99,34 @@ Todas las instancias oficiales de [utmachala.edu.ec/evea](https://www.utmachala.
 
 ---
 
-## Herramientas MCP disponibles (15)
+## Herramientas MCP disponibles (21)
 
-### EVEA Moodle (9 herramientas)
+### EVEA Moodle (13 herramientas)
 | Herramienta | Qué hace |
 | :--- | :--- |
 | `evea_status` | Verifica tu sesión autenticada, versión de Moodle e instancias disponibles. |
 | `evea_list_courses` | Lista tus cursos matriculados (`inprogress`, `past`, `future`, `all`). |
 | `evea_list_tasks` | Lista tareas pendientes/entregadas, marca las **ocultas** (fuera del timeline) y detecta **conflictos de fecha** en las consignas. |
 | `evea_get_task_detail` | Consigna completa en Markdown, fechas, adjuntos, estado de entrega y calificación/retroalimentación. |
+| `evea_list_quizzes` | Lista cuestionarios y lecciones (`mod_quiz`) con fechas de apertura/cierre, intentos usados, estado y nota. |
+| `evea_get_calendar` | Calendario de eventos próximos en EVEA (tareas, cuestionarios, talleres) en los próximos `N` días. |
 | `evea_get_grades` | Resumen de calificaciones de todos los cursos o desglose ítem por ítem de un curso. |
 | `evea_list_materials` | Lista archivos (PDF, DOCX, PPTX), enlaces y recursos de un curso organizados por unidad. |
 | `evea_read_material` | Descarga un material a caché local y extrae su texto/Markdown (soporta **PDF, DOCX y PPTX**, paginación `startPage`/`endPage` y detección honesta de PDFs escaneados). |
+| `evea_download_materials` | Descarga en lote todos los materiales de un curso o unidad a una carpeta local elegida por ti (con opción `convertToMarkdown: true`). |
 | `evea_list_announcements` | Avisos y foros recientes publicados por docentes. |
 | `evea_check_changes` | Compara el estado actual contra la última revisión guardada (nuevas tareas, cambios de fecha, nuevas notas o anuncios). |
+| `evea_upload_submission` | *(Opt-in)* Sube un archivo local a una tarea en EVEA. Desactivada por defecto (`UTMACH_ALLOW_WRITE=1`), requiere doble paso con código de confirmación y guarda en borrador por defecto. |
 
-### SIUTMACH (4 herramientas)
+### SIUTMACH (6 herramientas)
 | Herramienta | Qué hace |
 | :--- | :--- |
 | `siutmach_status` | Verifica la sesión activa y devuelve perfil, carrera y periodo académico activo. |
 | `siutmach_get_schedule` | Horario semanal de clases y tutorías con aulas/laboratorios (filtrable por `hoy`, `mañana`, `lunes`…). |
 | `siutmach_get_attendance` | Horas asistidas, faltas y cuántas horas de falta te quedan antes del límite reglamentario del **15%** (por defecto solo periodo actual). |
 | `siutmach_get_grades` | Desglose oficial del periodo actual (**Parcial 1 y 2**: 70% por componentes + 30% examen + nota final) y/o **récord histórico + progreso en la malla**. |
+| `siutmach_get_syllabus_tracking` | Lista tus materias asignadas para Seguimiento al Sílabo, unidades, clases, avance registrado y cuáles están habilitadas para evaluar. |
+| `siutmach_submit_syllabus_tracking` | *(Opt-in)* Registra el cumplimiento de una clase (`SI`/`NO` + cierre de unidad si aplica). Desactivada por defecto (`UTMACH_ALLOW_WRITE=1`) y exige confirmación en 2 pasos. |
 
 ### Cruce inteligente EVEA + SIUTMACH (2 herramientas)
 | Herramienta | Qué hace |

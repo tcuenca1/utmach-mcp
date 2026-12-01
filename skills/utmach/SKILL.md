@@ -20,11 +20,16 @@ Tienes acceso al servidor MCP **`utmach`** (100% solo lectura) conectado a **EVE
 
 ## Qué herramienta elegir
 
-- *"¿Qué tengo hoy/mañana?"* o resumen general → **`utmach_daily_briefing`**.
+- *"¿Qué tengo hoy/mañana?"* o resumen general → **`utmach_daily_briefing`** (clases SIUTMACH + tareas y cuestionarios próximos en EVEA + asistencias).
 - *"¿Qué tareas me faltan?"* → **`evea_list_tasks`** (resalta tareas próximas, `isHiddenFromTimeline: true` y cualquier `dateConflict.hasConflict: true`).
+- *"¿Qué lecciones o cuestionarios tengo?"* → **`evea_list_quizzes`** (apertura/cierre, intentos usados, nota) o **`evea_get_calendar`** para eventos próximos.
 - *"¿De qué trata esta tarea?"* → **`evea_get_task_detail`**.
 - *"Resúmeme el sílabo / PDF / diapositivas"* → primero **`evea_list_materials`**, luego **`evea_read_material`** (usa `startPage`/`endPage` si el documento es largo; si `isScannedPdf: true`, informa al usuario y comparte `localPath`).
+- *"Descarga los materiales de la Unidad X a mi carpeta..."* → **`evea_download_materials`** (`convertToMarkdown: true` si el usuario quiere resúmenes/estudio).
+- *"Sube mi archivo a la tarea X"* → **`evea_upload_submission`** (requiere `UTMACH_ALLOW_WRITE=1`). **SIEMPRE** llama primero SIN `confirmationCode`, muestra el resumen completo al usuario, espera su autorización explícita, y solo entonces llama con el `confirmationCode` (preferiblemente en modo borrador `submitForGrading: false`).
 - *"¿Cómo voy en notas?"* → **`siutmach_get_grades`** (`scope: "current"` para parciales del semestre actual, `"history"` para avance de malla) o **`utmach_compare_grades`** para cruzar con EVEA.
+- *"¿Qué clases faltan en mi seguimiento al sílabo?"* → **`siutmach_get_syllabus_tracking`** (`onlyPending: true`).
+- *"Registra el seguimiento de la clase X"* → **`siutmach_submit_syllabus_tracking`** (requiere `UTMACH_ALLOW_WRITE=1`). **NUNCA** asumas `complied: true` sin que el estudiante confirme explícitamente qué clase sí se dictó; llama primero SIN `confirmationCode`, muestra la vista previa y espera su confirmación.
 - *"¿Hay algo nuevo en el aula?"* → **`evea_check_changes`**.
 
 ## Manejo de sesiones expiradas

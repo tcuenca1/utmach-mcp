@@ -196,3 +196,40 @@ describe("Disk cache with TTL", () => {
     }
   });
 });
+
+describe("EVEA upload guardrails", () => {
+  it("bloquea escritura por defecto cuando UTMACH_ALLOW_WRITE no está activo", async () => {
+    const prev = process.env.UTMACH_ALLOW_WRITE;
+    delete process.env.UTMACH_ALLOW_WRITE;
+    try {
+      const { isWriteEnabled, uploadEveaSubmission } = await import("../dist/evea/service.js");
+      const { submitSiutmachSyllabusTracking } = await import("../dist/siutmach/service.js");
+      assert.equal(isWriteEnabled(), false);
+      await assert.rejects(
+        () => uploadEveaSubmission({ assignId: 999999, filePath: "README.md" }),
+        /UTMACH_ALLOW_WRITE/
+      );
+      await assert.rejects(
+        () => submitSiutmachSyllabusTracking({ scodigo: 1, ccodigo: 1, complied: true }),
+        /UTMACH_ALLOW_WRITE/
+      );
+    } finally {
+      if (prev !== undefined) process.env.UTMACH_ALLOW_WRITE = prev;
+    }
+  });
+
+  it("exige observación cuando complied=false en seguimiento de sílabo", async () => {
+    const prev = process.env.UTMACH_ALLOW_WRITE;
+    process.env.UTMACH_ALLOW_WRITE = "1";
+    try {
+      const { submitSiutmachSyllabusTracking } = await import("../dist/siutmach/service.js");
+      await assert.rejects(
+        () => submitSiutmachSyllabusTracking({ scodigo: 1, ccodigo: 1, complied: false }),
+        /observación/i
+      );
+    } finally {
+      if (prev === undefined) delete process.env.UTMACH_ALLOW_WRITE;
+      else process.env.UTMACH_ALLOW_WRITE = prev;
+    }
+  });
+});

@@ -1,6 +1,6 @@
 {
   "name": "utmach-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Servidor MCP + CLI para conectar agentes de IA a EVEA Moodle y SIUTMACH (UTMACH)",
   "author": "Terry Cuenca <https://github.com/tcuenca1>",
   "homepage": "https://github.com/tcuenca1/utmach-mcp#readme",

@@ -1,4 +1,4 @@
-import { getEveaGrades, listEveaTasks } from "../evea/service.js";
+import { getEveaGrades, listEveaQuizzes, listEveaTasks } from "../evea/service.js";
 import {
   getSiutmachAttendance,
   getSiutmachGrades,
@@ -57,6 +57,14 @@ export async function getDailyBriefing(params: {
     hasDateConflict: boolean;
     url: string;
   }> = [];
+  let upcomingQuizzes: Array<{
+    quizId: number;
+    courseName: string;
+    name: string;
+    closeDate: string | null;
+    status: string;
+    url: string;
+  }> = [];
 
   await Promise.all([
     getSiutmachSchedule({ day, includeTutorias: true, refresh: params.refresh })
@@ -106,6 +114,30 @@ export async function getDailyBriefing(params: {
       .catch((err) => {
         warnings.push(`EVEA tareas no disponibles: ${err instanceof Error ? err.message : String(err)}`);
       }),
+
+    listEveaQuizzes({ site: params.site, includeFinished: false, refresh: params.refresh })
+      .then((res) => {
+        const now = Date.now();
+        const horizon = now + daysAhead * 24 * 60 * 60 * 1000;
+        upcomingQuizzes = res.quizzes
+          .filter((q) => {
+            if (q.status === "inprogress") return true;
+            if (!q.closeDate) return q.status === "pending";
+            const ts = Date.parse(q.closeDate);
+            return ts >= now && ts <= horizon;
+          })
+          .map((q) => ({
+            quizId: q.quizId,
+            courseName: q.courseName,
+            name: q.name,
+            closeDate: q.closeDate,
+            status: q.status,
+            url: q.url,
+          }));
+      })
+      .catch((err) => {
+        warnings.push(`EVEA cuestionarios no disponibles: ${err instanceof Error ? err.message : String(err)}`);
+      }),
   ]);
 
   return {
@@ -116,6 +148,11 @@ export async function getDailyBriefing(params: {
       daysAhead,
       count: upcomingTasks.length,
       tasks: upcomingTasks,
+    },
+    upcomingQuizzesNextDays: {
+      daysAhead,
+      count: upcomingQuizzes.length,
+      quizzes: upcomingQuizzes,
     },
     attendanceSummary: attendanceAlerts,
     warnings,

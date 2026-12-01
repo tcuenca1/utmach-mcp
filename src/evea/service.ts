@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, resolve } from "node:path";
 import TurndownService from "turndown";
 import { listAllSites, resolveSite } from "../config/sites.js";
 import { CACHE_TTL_MS, withCache } from "../storage/cache.js";
@@ -958,5 +958,492 @@ export async function checkEveaChanges(params: { site?: string; refresh?: boolea
     changedTaskDates,
     changedGrades,
     newAnnouncements,
+  };
+}
+
+// ---------- 10. evea_list_quizzes ----------
+
+interface RawQuiz {
+  id: number;
+  course: number;
+  coursemodule: number;
+  name: string;
+  intro?: string;
+  timeopen?: number;
+  timeclose?: number;
+  timelimit?: number;
+  attempts?: number;
+  grade?: number;
+}
+
+interface RawQuizAttempt {
+  id: number;
+  attempt: number;
+  state: string; // "inprogress" | "finished" | "overdue" | "abandoned"
+  timestart?: number;
+  timefinish?: number;
+  sumgrades?: number | null;
+}
+
+export interface EveaQuizSummary {
+  quizId: number;
+  cmid: number;
+  courseId: number;
+  courseName: string;
+  name: string;
+  openDate: string | null;
+  closeDate: string | null;
+  timeLimitMinutes: number | null;
+  maxAttempts: number | null; // null = ilimitados
+  attemptsUsed: number;
+  status: "pending" | "inprogress" | "finished" | "overdue" | "upcoming";
+  bestRawScore: number | null;
+  maxGrade: number | null;
+  url: string;
+}
+
+export async function listEveaQuizzes(params: {
+  site?: string;
+  courseId?: number;
+  includeFinished?: boolean;
+  refresh?: boolean;
+}) {
+  const { client, session } = getAuthenticatedClient(params.site);
+  const userId = await ensureUserId(client, session);
+  const includeFinished = params.includeFinished ?? true;
+
+  const coursesRes = await listEveaCourses({
+    site: session.siteAlias,
+    classification: params.courseId ? "all" : "inprogress",
+    refresh: params.refresh,
+  });
+
+  const targetIds = params.courseId ? [params.courseId] : coursesRes.courses.map((c) => c.id);
+  const courseMap = new Map(coursesRes.courses.map((c) => [c.id, c.fullName]));
+
+  if (targetIds.length === 0) {
+    return { site: session.siteAlias, totalQuizzes: 0, pendingCount: 0, quizzes: [] as EveaQuizSummary[] };
+  }
+
+  const cacheKey = `quizzes_${session.siteAlias}_${userId}_${targetIds.join("-")}`;
+  const { data: allQuizzes, fromCache, cachedAt } = await withCache<EveaQuizSummary[]>(
+    cacheKey,
+    CACHE_TTL_MS.quizzes,
+    Boolean(params.refresh),
+    async () => {
+      const resp = await client.call<{ quizzes?: RawQuiz[] }>("mod_quiz_get_quizzes_by_courses", {
+        courseids: targetIds,
+      });
+
+      const nowMs = Date.now();
+      const list: EveaQuizSummary[] = [];
+
+      for (const q of resp.quizzes ?? []) {
+        let attempts: RawQuizAttempt[] = [];
+        try {
+          const attResp = await client.call<{ attempts?: RawQuizAttempt[] }>("mod_quiz_get_user_attempts", {
+            quizid: q.id,
+            userid: userId,
+            status: "all",
+          });
+          attempts = attResp.attempts ?? [];
+        } catch {
+          // ignore if attempts endpoint restricted for a specific quiz
+        }
+
+        const openMs = q.timeopen && q.timeopen > 0 ? q.timeopen * 1000 : null;
+        const closeMs = q.timeclose && q.timeclose > 0 ? q.timeclose * 1000 : null;
+        const hasInProgress = attempts.some((a) => a.state === "inprogress");
+        const finishedAttempts = attempts.filter((a) => a.state === "finished");
+        const bestScore = finishedAttempts.reduce<number | null>((best, a) => {
+          if (typeof a.sumgrades !== "number") return best;
+          return best === null ? a.sumgrades : Math.max(best, a.sumgrades);
+        }, null);
+
+        let status: EveaQuizSummary["status"] = "pending";
+        if (hasInProgress) {
+          status = "inprogress";
+        } else if (finishedAttempts.length > 0 && (q.attempts === 0 || finishedAttempts.length >= (q.attempts ?? 1))) {
+          status = "finished";
+        } else if (finishedAttempts.length > 0 && closeMs && closeMs < nowMs) {
+          status = "finished";
+        } else if (closeMs && closeMs < nowMs) {
+          status = "overdue";
+        } else if (openMs && openMs > nowMs) {
+          status = "upcoming";
+        }
+
+        list.push({
+          quizId: q.id,
+          cmid: q.coursemodule,
+          courseId: q.course,
+          courseName: courseMap.get(q.course) ?? `Curso #${q.course}`,
+          name: q.name,
+          openDate: epochToIso(q.timeopen),
+          closeDate: epochToIso(q.timeclose),
+          timeLimitMinutes: q.timelimit && q.timelimit > 0 ? Math.round(q.timelimit / 60) : null,
+          maxAttempts: q.attempts && q.attempts > 0 ? q.attempts : null,
+          attemptsUsed: attempts.length,
+          status,
+          bestRawScore: bestScore,
+          maxGrade: q.grade ?? null,
+          url: `${session.baseUrl}/mod/quiz/view.php?id=${q.coursemodule}`,
+        });
+      }
+
+      const rank = (s: EveaQuizSummary["status"]): number => {
+        if (s === "inprogress") return 0;
+        if (s === "pending") return 1;
+        if (s === "upcoming") return 2;
+        if (s === "overdue") return 3;
+        return 4;
+      };
+      list.sort((a, b) => {
+        const ra = rank(a.status);
+        const rb = rank(b.status);
+        if (ra !== rb) return ra - rb;
+        if (a.closeDate && b.closeDate) return a.closeDate.localeCompare(b.closeDate);
+        return a.name.localeCompare(b.name);
+      });
+
+      return list;
+    }
+  );
+
+  const filtered = includeFinished ? allQuizzes : allQuizzes.filter((q) => q.status !== "finished");
+
+  return {
+    site: session.siteAlias,
+    fromCache,
+    cachedAt,
+    totalQuizzes: filtered.length,
+    pendingCount: allQuizzes.filter((q) => q.status === "pending" || q.status === "inprogress" || q.status === "upcoming").length,
+    quizzes: filtered,
+  };
+}
+
+// ---------- 11. evea_get_calendar ----------
+
+interface RawCalendarEvent {
+  id: number;
+  name: string;
+  description?: string;
+  modulename?: string;
+  instance?: number;
+  eventtype?: string;
+  timestart: number;
+  timeduration?: number;
+  url?: string;
+  course?: { id: number; fullname?: string; shortname?: string };
+}
+
+export async function getEveaCalendar(params: {
+  site?: string;
+  daysAhead?: number;
+  limit?: number;
+  refresh?: boolean;
+}) {
+  const { client, session } = getAuthenticatedClient(params.site);
+  const daysAhead = params.daysAhead ?? 14;
+  const limit = params.limit ?? 30;
+
+  const { data, fromCache, cachedAt } = await withCache(
+    `calendar_${session.siteAlias}_${daysAhead}_${limit}`,
+    CACHE_TTL_MS.calendar,
+    Boolean(params.refresh),
+    async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const toSec = nowSec + daysAhead * 24 * 60 * 60;
+
+      const resp = await client.call<{ events?: RawCalendarEvent[] }>(
+        "core_calendar_get_action_events_by_timesort",
+        {
+          timesortfrom: nowSec - 24 * 60 * 60, // incluye últimas 24h por si venció hoy
+          timesortto: toSec,
+          limitnum: limit,
+        }
+      );
+
+      return (resp.events ?? []).map((ev) => ({
+        eventId: ev.id,
+        name: ev.name,
+        module: ev.modulename ?? ev.eventtype ?? "event",
+        instanceId: ev.instance ?? null,
+        courseId: ev.course?.id ?? null,
+        courseName: ev.course?.fullname ?? null,
+        dueDate: epochToIso(ev.timestart),
+        descriptionMarkdown: htmlToMarkdown(ev.description).slice(0, 600),
+        url: ev.url ?? null,
+      }));
+    }
+  );
+
+  return {
+    site: session.siteAlias,
+    daysAhead,
+    fromCache,
+    cachedAt,
+    totalEvents: data.length,
+    events: data,
+  };
+}
+
+// ---------- 12. evea_download_materials ----------
+
+function sanitizeFolderName(name: string): string {
+  return name
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80) || "sin_nombre";
+}
+
+export async function downloadEveaMaterials(params: {
+  site?: string;
+  courseId: number;
+  destDir: string;
+  sectionQuery?: string;
+  convertToMarkdown?: boolean;
+  refresh?: boolean;
+}) {
+  const { client, session } = getAuthenticatedClient(params.site);
+  const convertToMarkdown = params.convertToMarkdown ?? false;
+  const targetRoot = resolve(params.destDir);
+
+  const materials = await listEveaMaterials({
+    site: session.siteAlias,
+    courseId: params.courseId,
+    sectionQuery: params.sectionQuery,
+    refresh: params.refresh,
+  });
+
+  mkdirSync(targetRoot, { recursive: true });
+
+  const downloaded: Array<{
+    section: string;
+    fileName: string;
+    savedPath: string;
+    sizeBytes: number;
+    skippedExisting: boolean;
+    markdownPath?: string;
+  }> = [];
+  const errors: Array<{ fileName: string; error: string }> = [];
+
+  for (const sec of materials.sections) {
+    const secFolder = join(targetRoot, sanitizeFolderName(sec.name));
+    for (const item of sec.items) {
+      for (const file of item.files) {
+        const safeFile = sanitizeFolderName(file.fileName);
+        const destPath = join(secFolder, safeFile);
+
+        try {
+          let skippedExisting = false;
+          let sizeBytes = 0;
+
+          if (!params.refresh && existsSync(destPath)) {
+            skippedExisting = true;
+            sizeBytes = statSync(destPath).size;
+          } else {
+            const dl = await client.downloadFile(file.fileUrl, destPath);
+            sizeBytes = dl.sizeBytes;
+          }
+
+          let markdownPath: string | undefined;
+          const ext = extname(destPath).toLowerCase();
+          if (convertToMarkdown && [".pdf", ".docx", ".pptx"].includes(ext)) {
+            try {
+              const parsed = await parseLocalDocument(destPath, { maxChars: 120_000 });
+              if (parsed.content && !parsed.isScannedPdf) {
+                markdownPath = `${destPath}.md`;
+                writeFileSync(markdownPath, parsed.content, "utf8");
+              }
+            } catch {
+              // No fallar la descarga si la conversión opcional falla
+            }
+          }
+
+          downloaded.push({
+            section: sec.name,
+            fileName: file.fileName,
+            savedPath: destPath,
+            sizeBytes,
+            skippedExisting,
+            markdownPath,
+          });
+        } catch (err) {
+          errors.push({
+            fileName: file.fileName,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    site: session.siteAlias,
+    courseId: params.courseId,
+    destDir: targetRoot,
+    sectionQuery: params.sectionQuery ?? null,
+    totalDownloaded: downloaded.length,
+    totalErrors: errors.length,
+    files: downloaded,
+    errors,
+  };
+}
+
+// ---------- 13. evea_upload_submission (Escritura controlada opt-in) ----------
+
+interface PendingUploadConfirmation {
+  code: string;
+  siteAlias: string;
+  assignId: number;
+  filePath: string;
+  submitForGrading: boolean;
+  expiresAt: number;
+}
+
+const pendingUploadConfirmations = new Map<string, PendingUploadConfirmation>();
+
+export function isWriteEnabled(): boolean {
+  const val = process.env.UTMACH_ALLOW_WRITE?.trim().toLowerCase();
+  return val === "1" || val === "true" || val === "yes";
+}
+
+export function clearPendingUploadConfirmations(): void {
+  pendingUploadConfirmations.clear();
+}
+
+export async function uploadEveaSubmission(params: {
+  site?: string;
+  assignId: number;
+  filePath: string;
+  confirmationCode?: string;
+  submitForGrading?: boolean;
+}) {
+  if (!isWriteEnabled()) {
+    throw new Error(
+      'La escritura en EVEA está desactivada por seguridad. Para habilitarla, agrega `"env": { "UTMACH_ALLOW_WRITE": "1" }` al servidor "utmach" en tu mcp_config.json y reinicia tu agente.'
+    );
+  }
+
+  const resolvedFile = resolve(params.filePath);
+  if (!existsSync(resolvedFile)) {
+    throw new Error(`El archivo local no existe: ${resolvedFile}`);
+  }
+  const st = statSync(resolvedFile);
+  if (!st.isFile()) {
+    throw new Error(`La ruta no es un archivo regular: ${resolvedFile}`);
+  }
+  if (st.size === 0) {
+    throw new Error(`El archivo está vacío (0 bytes): ${resolvedFile}`);
+  }
+
+  const { client, session } = getAuthenticatedClient(params.site);
+  const submitForGrading = Boolean(params.submitForGrading);
+
+  // Consultar detalle real de la tarea antes de simular o subir
+  const detail = await getEveaTaskDetail({
+    site: session.siteAlias,
+    assignId: params.assignId,
+    refresh: true,
+  });
+
+  // Paso 1: Simulación / Preview obligatoria si no se entregó confirmationCode
+  if (!params.confirmationCode) {
+    const code = randomBytes(4).toString("hex").toUpperCase();
+    const expiresAt = Date.now() + 5 * 60 * 1000;
+    pendingUploadConfirmations.set(code, {
+      code,
+      siteAlias: session.siteAlias,
+      assignId: params.assignId,
+      filePath: resolvedFile,
+      submitForGrading,
+      expiresAt,
+    });
+
+    return {
+      status: "confirmation_required",
+      message:
+        "SIMULACIÓN COMPLETADA (no se ha subido nada todavía). Muestra estos datos al usuario y pide su confirmación explícita antes de volver a llamar con confirmationCode.",
+      confirmationCode: code,
+      expiresInSeconds: 300,
+      preview: {
+        site: session.siteAlias,
+        courseName: detail.task.courseName,
+        taskName: detail.task.name,
+        assignId: detail.task.assignId,
+        dueDate: detail.task.dueDate,
+        currentSubmissionStatus: detail.task.submission.status,
+        existingSubmittedFiles: detail.task.submission.submittedFiles.map((f) => f.fileName),
+        localFile: {
+          path: resolvedFile,
+          fileName: basename(resolvedFile),
+          sizeBytes: st.size,
+          sizeKB: Number((st.size / 1024).toFixed(1)),
+        },
+        mode: submitForGrading ? "DEFINITIVO (enviar para calificar)" : "BORRADOR (draft — recomendado)",
+      },
+    };
+  }
+
+  // Paso 2: Validar código de confirmación contra los parámetros exactos
+  const pending = pendingUploadConfirmations.get(params.confirmationCode.trim().toUpperCase());
+  if (!pending) {
+    throw new Error(
+      "confirmationCode inválido o ya utilizado. Ejecuta primero la herramienta sin confirmationCode para generar una nueva vista previa."
+    );
+  }
+  if (Date.now() > pending.expiresAt) {
+    pendingUploadConfirmations.delete(pending.code);
+    throw new Error("confirmationCode expirado (>5 min). Genera una nueva vista previa sin confirmationCode.");
+  }
+  if (
+    pending.siteAlias !== session.siteAlias ||
+    pending.assignId !== params.assignId ||
+    pending.filePath !== resolvedFile ||
+    pending.submitForGrading !== submitForGrading
+  ) {
+    throw new Error(
+      "Los parámetros no coinciden con la vista previa confirmada. Genera una nueva vista previa sin confirmationCode."
+    );
+  }
+
+  // Consumir el código (uso único)
+  pendingUploadConfirmations.delete(pending.code);
+
+  // 1) Subir el archivo al área draft de Moodle
+  const uploaded = await client.uploadDraftFile(resolvedFile);
+
+  // 2) Asociar el draft itemid a la entrega de la tarea
+  const saveWarnings = await client.call<unknown[]>("mod_assign_save_submission", {
+    assignmentid: params.assignId,
+    plugindata: {
+      files_filemanager: uploaded.itemid,
+    },
+  });
+
+  // 3) Solo si el usuario pidió explícitamente envío definitivo
+  let finalSubmitWarnings: unknown[] | undefined;
+  if (submitForGrading) {
+    finalSubmitWarnings = await client.call<unknown[]>("mod_assign_submit_for_grading", {
+      assignmentid: params.assignId,
+      acceptsubmissionstatement: 1,
+    });
+  }
+
+  return {
+    status: submitForGrading ? "submitted_for_grading" : "saved_as_draft",
+    site: session.siteAlias,
+    courseName: detail.task.courseName,
+    taskName: detail.task.name,
+    assignId: detail.task.assignId,
+    taskUrl: detail.task.url,
+    uploadedFile: uploaded,
+    saveWarnings: Array.isArray(saveWarnings) ? saveWarnings : [],
+    finalSubmitWarnings: Array.isArray(finalSubmitWarnings) ? finalSubmitWarnings : undefined,
+    nextStep: submitForGrading
+      ? "Entrega enviada definitivamente para calificación. Verifica en EVEA."
+      : "Archivo guardado en tu entrega en modo BORRADOR. Ábrelo en EVEA para verificarlo antes de enviar definitivamente.",
   };
 }
