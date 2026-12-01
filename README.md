@@ -1,5 +1,6 @@
 # utmach-mcp
 
+[![npm version](https://img.shields.io/npm/v/utmach-mcp.svg)](https://www.npmjs.com/package/utmach-mcp)
 [![CI](https://github.com/tcuenca1/utmach-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/tcuenca1/utmach-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen.svg)](https://nodejs.org)
@@ -38,15 +39,27 @@ Servidor **MCP (Model Context Protocol)** + CLI operativa en TypeScript para con
 
 ## Instalación
 
+### Un solo comando (recomendado)
+
+```bash
+npm install -g utmach-mcp
+```
+
+Esto deja los comandos `utmach` y `utmach-mcp` disponibles globalmente en tu `PATH`.
+
+<details>
+<summary>Instalar desde el código fuente</summary>
+
 ```bash
 git clone https://github.com/tcuenca1/utmach-mcp.git
 cd utmach-mcp
 npm install
 npm run build
-npm link   # deja los comandos `utmach` y `utmach-mcp` disponibles globalmente
+npm link
 ```
 
 *(Si prefieres no ejecutar `npm link`, puedes reemplazar `utmach` por `node dist/cli/index.js` en todos los comandos).*
+</details>
 
 ---
 

@@ -13,8 +13,8 @@
   },
   "type": "module",
   "bin": {
-    "utmach": "./dist/cli/index.js",
-    "utmach-mcp": "./dist/mcp/server.js"
+    "utmach": "dist/cli/index.js",
+    "utmach-mcp": "dist/mcp/server.js"
   },
   "files": [
     "dist",
@@ -28,7 +28,11 @@
     "dev:cli": "tsc && node dist/cli/index.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "keywords": [
     "mcp",
