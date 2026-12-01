@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.tcuenca1/utmach-mcp",
+  "title": "UTMACH MCP (EVEA Moodle & SIUTMACH)",
+  "description": "MCP server & CLI to connect AI agents to EVEA Moodle and SIUTMACH at Universidad Técnica de Machala (UTMACH).",
+  "version": "0.2.1",
+  "repository": {
+    "url": "https://github.com/tcuenca1/utmach-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "utmach-mcp",
+      "version": "0.2.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "UTMACH_SITE",
+          "description": "Default EVEA Moodle instance alias (presencial, cec, enlinea, ir, nivelacion).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "UTMACH_ALLOW_WRITE",
+          "description": "Set to 1 to opt-in to controlled write tools (assignment submission & syllabus tracking, both with 2-step confirmation).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}
