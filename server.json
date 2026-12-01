@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.tcuenca1/utmach-mcp",
   "title": "UTMACH MCP (EVEA Moodle & SIUTMACH)",
-  "description": "MCP server & CLI to connect AI agents to EVEA Moodle and SIUTMACH at Universidad Técnica de Machala (UTMACH).",
+  "description": "MCP server & CLI connecting AI agents to EVEA Moodle and SIUTMACH (UTMACH, Ecuador).",
   "version": "0.2.1",
   "repository": {
     "url": "https://github.com/tcuenca1/utmach-mcp",
