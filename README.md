@@ -1,9 +1,10 @@
 # utmach-mcp
 
-[![npm version](https://img.shields.io/npm/v/utmach-mcp.svg)](https://www.npmjs.com/package/utmach-mcp)
+[![npm version](https://img.shields.io/npm/v/utmach-mcp.svg?style=flat)](https://www.npmjs.com/package/utmach-mcp)
 [![CI](https://github.com/tcuenca1/utmach-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/tcuenca1/utmach-mcp/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen.svg)](https://nodejs.org)
+[![Licencia: MIT](https://img.shields.io/badge/Licencia-MIT-blue.svg?style=flat)](./LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6.svg?style=flat)](https://www.typescriptlang.org/)
+[![Node.js >= 20](https://img.shields.io/badge/Node.js-%3E%3D20-339933.svg?style=flat)](https://nodejs.org)
 
 Servidor **MCP (Model Context Protocol)** + CLI operativa en TypeScript para conectar agentes de IA (**Antigravity**, **Claude Code**, **Cursor**, **VS Code Copilot**, etc.) a los portales académicos de la **Universidad Técnica de Machala (UTMACH)**:
 
@@ -180,7 +181,7 @@ utmach cache clear                # Limpia la caché local
 
 * **100% local:** tus tokens, cookies de sesión y archivos cacheados se almacenan únicamente en `~/.utmach/` dentro de tu computadora. No existen servidores intermedios ni telemetría.
 * **Cero contraseñas guardadas:** ni tu clave de Microsoft ni tu clave de SIUTMACH se persisten en disco.
-* **Solo lectura estricta:** ninguna herramienta envía tareas, modifica matrículas ni realiza acciones de escritura en los portales.
+* **Solo lectura por defecto:** las 19 herramientas de consulta son estrictamente de lectura; las 2 herramientas de escritura (`evea_upload_submission` y `siutmach_submit_syllabus_tracking`) están desactivadas por defecto y requieren `UTMACH_ALLOW_WRITE=1` más confirmación explícita en dos pasos.
 * **Respeto a los servidores institucionales:** caché en disco con TTL inteligente (horarios 7 días, cursos/historial 24 h, materiales 6 h, asistencias/notas 1–3 h, tareas 15 min) + rate-limiting conservador.
 * **Aviso legal:** `utmach-mcp` es un proyecto independiente de código abierto para uso personal y educativo del titular de su propia cuenta, sin afiliación ni respaldo oficial de la Universidad Técnica de Machala (UTMACH). Respeta la privacidad de terceros: no recolectes ni almacenes datos personales de otros estudiantes o docentes.
 
@@ -194,6 +195,8 @@ npm run build       # Compilación a dist/
 npm test            # Compila y ejecuta tests unitarios (node:test)
 ```
 
-## Licencia
+## Licencia y autoría
 
-[MIT](LICENSE) © 2026 Terry Cuenca
+Distribuido bajo licencia **MIT**. Consulta el archivo [LICENSE](./LICENSE) para más detalles.
+
+Desarrollado por **Terry Cuenca** ([@tcuenca1](https://github.com/tcuenca1)).
