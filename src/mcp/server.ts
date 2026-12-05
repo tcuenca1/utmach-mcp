@@ -166,7 +166,7 @@ server.tool(
 // 6. evea_list_materials
 server.tool(
   "evea_list_materials",
-  "Lista los materiales, archivos (PDF, DOCX, PPTX), enlaces y actividades de un curso organizados por unidad/semana.",
+  "Lista los materiales, archivos (PDF, DOCX, PPTX), paquetes IMS (imscp), enlaces y actividades de un curso organizados por unidad/semana.",
   {
     site: siteParam,
     courseId: z.number().int().describe("ID del curso (obtenido con evea_list_courses)."),
@@ -188,7 +188,7 @@ server.tool(
 // 7. evea_read_material
 server.tool(
   "evea_read_material",
-  "Descarga un archivo de EVEA (PDF, DOCX, PPTX o texto) a caché local y devuelve su contenido extraído en texto/Markdown con soporte de paginación y detección de PDFs escaneados.",
+  "Descarga un archivo de EVEA (PDF, DOCX, PPTX, páginas HTML de paquetes imscp/page/book, imágenes o texto) a caché local y devuelve su contenido extraído en texto/Markdown (incluyendo embeddedImages descargadas para páginas HTML) con soporte de paginación y detección de PDFs escaneados.",
   {
     site: siteParam,
     fileUrl: z.string().url().describe("URL del archivo obtenida con evea_list_materials o evea_get_task_detail."),

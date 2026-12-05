@@ -2,11 +2,13 @@ import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import JSZip from "jszip";
 import mammoth from "mammoth";
+import TurndownService from "turndown";
 
 const DEFAULT_MAX_CHARS = 30_000;
+const htmlTurndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
 
 export interface ParsedDocument {
-  format: "pdf" | "docx" | "pptx" | "text" | "unsupported";
+  format: "pdf" | "docx" | "pptx" | "html" | "image" | "text" | "unsupported";
   localPath: string;
   totalPages?: number;
   returnedRange?: { start: number; end: number };
@@ -14,6 +16,7 @@ export interface ParsedDocument {
   truncated: boolean;
   charCount: number;
   content: string;
+  imageRefs?: string[];
   warning?: string;
 }
 
@@ -163,6 +166,54 @@ async function parsePptx(filePath: string, opts: ReadDocOptions): Promise<Parsed
   };
 }
 
+function parseHtml(filePath: string, opts: ReadDocOptions): ParsedDocument {
+  const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
+  const rawHtml = readFileSync(filePath, "utf8");
+
+  const titleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const titleText = titleMatch ? decodeXmlEntities(titleMatch[1]).replace(/\s+/g, " ").trim() : "";
+
+  const bodyMatch = rawHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  const targetHtml = (bodyMatch ? bodyMatch[1] : rawHtml)
+    .replace(/<head[\s\S]*?<\/head>/gi, "")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+
+  const imageRefs: string[] = [];
+  const seenRefs = new Set<string>();
+  for (const match of targetHtml.matchAll(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) {
+    const rawSrc = decodeXmlEntities((match[1] ?? match[2] ?? match[3] ?? "").trim());
+    if (!rawSrc || /^data:/i.test(rawSrc) || seenRefs.has(rawSrc)) continue;
+    seenRefs.add(rawSrc);
+    imageRefs.push(rawSrc);
+  }
+
+  let markdown: string;
+  try {
+    markdown = htmlTurndown.turndown(targetHtml).trim();
+  } catch {
+    markdown = targetHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  if (titleText && markdown && !markdown.startsWith("#")) {
+    markdown = `# ${titleText}\n\n${markdown}`;
+  } else if (titleText && !markdown) {
+    markdown = `# ${titleText}`;
+  }
+
+  const { text, truncated } = truncateText(markdown, maxChars);
+  return {
+    format: "html",
+    localPath: filePath,
+    truncated,
+    charCount: text.length,
+    content: text,
+    ...(imageRefs.length > 0 ? { imageRefs } : {}),
+  };
+}
+
 export async function parseLocalDocument(filePath: string, opts: ReadDocOptions = {}): Promise<ParsedDocument> {
   const ext = extname(filePath).toLowerCase();
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
@@ -176,7 +227,19 @@ export async function parseLocalDocument(filePath: string, opts: ReadDocOptions 
   if (ext === ".pptx") {
     return parsePptx(filePath, opts);
   }
-  if ([".txt", ".md", ".csv", ".json", ".xml", ".html", ".htm", ".py", ".js", ".ts", ".java", ".c", ".cpp", ".sql"].includes(ext)) {
+  if (ext === ".html" || ext === ".htm") {
+    return parseHtml(filePath, opts);
+  }
+  if ([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"].includes(ext)) {
+    return {
+      format: "image",
+      localPath: filePath,
+      truncated: false,
+      charCount: 0,
+      content: `Imagen descargada en caché local: ${filePath}`,
+    };
+  }
+  if ([".txt", ".md", ".csv", ".json", ".xml", ".py", ".js", ".ts", ".java", ".c", ".cpp", ".sql"].includes(ext)) {
     const raw = readFileSync(filePath, "utf8");
     const { text, truncated } = truncateText(raw, maxChars);
     return {

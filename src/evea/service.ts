@@ -129,6 +129,17 @@ interface RawSubmissionStatus {
   };
 }
 
+export interface RawCourseModuleContent {
+  type: string;
+  filename: string;
+  filepath?: string;
+  fileurl?: string | null;
+  filesize?: number;
+  mimetype?: string;
+  timemodified?: number;
+  content?: string;
+}
+
 interface RawCourseSection {
   id: number;
   name: string;
@@ -140,14 +151,7 @@ interface RawCourseSection {
     modname: string;
     url?: string;
     description?: string;
-    contents?: Array<{
-      type: string;
-      filename: string;
-      fileurl: string;
-      filesize?: number;
-      mimetype?: string;
-      timemodified?: number;
-    }>;
+    contents?: RawCourseModuleContent[];
   }>;
 }
 
@@ -622,6 +626,214 @@ export async function getEveaGrades(params: {
 
 // ---------- 6. evea_list_materials ----------
 
+export const SUPPORTED_MATERIAL_MODNAMES = [
+  "resource",
+  "folder",
+  "url",
+  "page",
+  "book",
+  "imscp",
+  "assign",
+  "forum",
+  "quiz",
+] as const;
+
+export interface MappedMaterialFile {
+  fileName: string;
+  fileUrl: string;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  modifiedAt: string | null;
+  title?: string;
+}
+
+interface RawImscpStructureNode {
+  href?: string;
+  title?: string;
+  level?: number;
+  subitems?: RawImscpStructureNode[];
+}
+
+export interface ImscpStructureEntry {
+  href: string;
+  title: string;
+  level: number;
+}
+
+const IMSCP_DOCUMENT_EXTS = new Set([
+  ".pdf",
+  ".docx",
+  ".doc",
+  ".pptx",
+  ".ppt",
+  ".xlsx",
+  ".xls",
+  ".zip",
+  ".txt",
+  ".md",
+]);
+
+const IMSCP_HTML_EXTS = new Set([".html", ".htm"]);
+const IMSCP_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+const IMSCP_THEME_IMAGE_PREFIXES = [
+  "icon_",
+  "exe_",
+  "_intef_",
+  "my_",
+  "nav_",
+  "popup_",
+  "stock-",
+  "toggle_",
+  "panel_",
+  "panel-",
+  "favicon",
+];
+
+function isImscpThemeAsset(fileName: string): boolean {
+  const lower = basename(fileName).toLowerCase();
+  return IMSCP_THEME_IMAGE_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function normalizeRelativeHref(rawPath: string): string {
+  const cleaned = rawPath
+    .split("#")[0]
+    .split("?")[0]
+    .replace(/\\/g, "/")
+    .replace(/^(\.\/)+/, "")
+    .replace(/^\/+/, "");
+  try {
+    return decodeURIComponent(cleaned);
+  } catch {
+    return cleaned;
+  }
+}
+
+function buildContentRelativePath(file: RawCourseModuleContent): string {
+  const dir = (file.filepath ?? "/").replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "");
+  return dir ? `${dir}/${file.filename}` : file.filename;
+}
+
+export function parseImscpStructure(rawJson?: string | null): ImscpStructureEntry[] {
+  if (!rawJson || !rawJson.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+
+  const entries: ImscpStructureEntry[] = [];
+  const visit = (nodes: unknown[]) => {
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      const item = node as RawImscpStructureNode;
+      if (typeof item.href === "string" && item.href.trim()) {
+        entries.push({
+          href: normalizeRelativeHref(item.href.trim()),
+          title: typeof item.title === "string" ? item.title.trim() : "",
+          level: typeof item.level === "number" ? item.level : 0,
+        });
+      }
+      if (Array.isArray(item.subitems) && item.subitems.length > 0) {
+        visit(item.subitems);
+      }
+    }
+  };
+  visit(parsed);
+  return entries;
+}
+
+export function mapCourseModuleFiles(
+  modname: string,
+  contents?: RawCourseModuleContent[] | null
+): MappedMaterialFile[] {
+  const rawContents = contents ?? [];
+
+  if (modname !== "imscp") {
+    return rawContents
+      .filter((f): f is RawCourseModuleContent & { fileurl: string } => Boolean(f.fileurl))
+      .map((f) => ({
+        fileName: f.filename,
+        fileUrl: f.fileurl,
+        mimeType: f.mimetype ?? null,
+        sizeBytes: f.filesize ?? null,
+        modifiedAt: epochToIso(f.timemodified),
+      }));
+  }
+
+  const structureItem = rawContents.find((f) => f.type === "content" && f.filename === "structure");
+  const structureEntries = parseImscpStructure(structureItem?.content);
+  const downloadableFiles = rawContents.filter(
+    (f): f is RawCourseModuleContent & { fileurl: string } => f.type === "file" && Boolean(f.fileurl)
+  );
+
+  const byRelPath = new Map<string, RawCourseModuleContent & { fileurl: string }>();
+  const byFileName = new Map<string, RawCourseModuleContent & { fileurl: string }>();
+  for (const f of downloadableFiles) {
+    byRelPath.set(normalizeRelativeHref(buildContentRelativePath(f)).toLowerCase(), f);
+    if (!byFileName.has(f.filename.toLowerCase())) {
+      byFileName.set(f.filename.toLowerCase(), f);
+    }
+  }
+
+  const result: MappedMaterialFile[] = [];
+  const addedUrls = new Set<string>();
+
+  for (const entry of structureEntries) {
+    const key = entry.href.toLowerCase();
+    const matched = byRelPath.get(key) ?? byFileName.get(basename(entry.href).toLowerCase());
+    if (!matched || addedUrls.has(matched.fileurl)) continue;
+    addedUrls.add(matched.fileurl);
+    result.push({
+      fileName: matched.filename,
+      fileUrl: matched.fileurl,
+      mimeType: matched.mimetype ?? null,
+      sizeBytes: matched.filesize ?? null,
+      modifiedAt: epochToIso(matched.timemodified),
+      ...(entry.title ? { title: entry.title } : {}),
+    });
+  }
+
+  const hasStructure = result.length > 0;
+  const extras = downloadableFiles.filter((f) => {
+    if (addedUrls.has(f.fileurl)) return false;
+    const ext = extname(f.filename).toLowerCase();
+    if (IMSCP_DOCUMENT_EXTS.has(ext)) return true;
+    if (IMSCP_IMAGE_EXTS.has(ext) && !isImscpThemeAsset(f.filename)) return true;
+    if (!hasStructure && IMSCP_HTML_EXTS.has(ext)) return true;
+    return false;
+  });
+
+  extras.sort((a, b) => {
+    const extA = extname(a.filename).toLowerCase();
+    const extB = extname(b.filename).toLowerCase();
+    const rank = (name: string, ext: string): number => {
+      if (!hasStructure && name.toLowerCase() === "index.html") return 0;
+      if (IMSCP_HTML_EXTS.has(ext)) return 1;
+      if (IMSCP_DOCUMENT_EXTS.has(ext)) return 2;
+      return 3;
+    };
+    const ra = rank(a.filename, extA);
+    const rb = rank(b.filename, extB);
+    if (ra !== rb) return ra - rb;
+    return a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: "base" });
+  });
+
+  for (const f of extras) {
+    addedUrls.add(f.fileurl);
+    result.push({
+      fileName: f.filename,
+      fileUrl: f.fileurl,
+      mimeType: f.mimetype ?? null,
+      sizeBytes: f.filesize ?? null,
+      modifiedAt: epochToIso(f.timemodified),
+    });
+  }
+
+  return result;
+}
+
 export async function listEveaMaterials(params: {
   site?: string;
   courseId: number;
@@ -645,7 +857,7 @@ export async function listEveaMaterials(params: {
         summary: htmlToMarkdown(sec.summary),
         items: (sec.modules ?? [])
           .filter((m) =>
-            ["resource", "folder", "url", "page", "book", "assign", "forum", "quiz"].includes(m.modname)
+            (SUPPORTED_MATERIAL_MODNAMES as readonly string[]).includes(m.modname)
           )
           .map((m) => ({
             cmid: m.id,
@@ -653,13 +865,7 @@ export async function listEveaMaterials(params: {
             type: m.modname,
             url: m.url ?? null,
             description: htmlToMarkdown(m.description),
-            files: (m.contents ?? []).map((f) => ({
-              fileName: f.filename,
-              fileUrl: f.fileurl,
-              mimeType: f.mimetype ?? null,
-              sizeBytes: f.filesize ?? null,
-              modifiedAt: epochToIso(f.timemodified),
-            })),
+            files: mapCourseModuleFiles(m.modname, m.contents),
           })),
       }));
     }
@@ -685,6 +891,14 @@ export async function listEveaMaterials(params: {
 
 // ---------- 7. evea_read_material ----------
 
+export interface EmbeddedMaterialImage {
+  fileName: string;
+  src: string;
+  fileUrl: string;
+  localPath: string;
+  downloadedFromCache: boolean;
+}
+
 export async function readEveaMaterial(params: {
   site?: string;
   fileUrl: string;
@@ -693,7 +907,12 @@ export async function readEveaMaterial(params: {
   endPage?: number;
   maxChars?: number;
   refresh?: boolean;
-}): Promise<{ site: string; downloadedFromCache: boolean; document: ParsedDocument }> {
+}): Promise<{
+  site: string;
+  downloadedFromCache: boolean;
+  document: ParsedDocument;
+  embeddedImages?: EmbeddedMaterialImage[];
+}> {
   const { client, session } = getAuthenticatedClient(params.site);
 
   const urlObj = new URL(params.fileUrl);
@@ -714,10 +933,46 @@ export async function readEveaMaterial(params: {
     maxChars: params.maxChars,
   });
 
+  const embeddedImages: EmbeddedMaterialImage[] = [];
+  if (document.format === "html" && document.imageRefs && document.imageRefs.length > 0) {
+    for (const ref of document.imageRefs) {
+      if (/^https?:\/\//i.test(ref)) continue;
+      if (isImscpThemeAsset(ref)) continue;
+      let resolvedUrl: string;
+      try {
+        resolvedUrl = new URL(ref, params.fileUrl).toString();
+      } catch {
+        continue;
+      }
+      const imgName = decodeURIComponent(basename(new URL(resolvedUrl).pathname)) || "imagen.png";
+      const safeImgName = imgName.replace(/[<>:"/\\|?*]/g, "_");
+      const imgHash = createHash("sha256").update(resolvedUrl).digest("hex").slice(0, 12);
+      const imgDestPath = join(getFilesDir(), session.siteAlias, `${imgHash}_${safeImgName}`);
+
+      try {
+        let imgFromCache = true;
+        if (params.refresh || !existsSync(imgDestPath)) {
+          await client.downloadFile(resolvedUrl, imgDestPath);
+          imgFromCache = false;
+        }
+        embeddedImages.push({
+          fileName: imgName,
+          src: ref,
+          fileUrl: resolvedUrl,
+          localPath: imgDestPath,
+          downloadedFromCache: imgFromCache,
+        });
+      } catch {
+        // Ignorar imágenes rotas o inaccesibles sin fallar la lectura del HTML
+      }
+    }
+  }
+
   return {
     site: session.siteAlias,
     downloadedFromCache,
     document,
+    ...(embeddedImages.length > 0 ? { embeddedImages } : {}),
   };
 }
 
@@ -1232,9 +1487,12 @@ export async function downloadEveaMaterials(params: {
   for (const sec of materials.sections) {
     const secFolder = join(targetRoot, sanitizeFolderName(sec.name));
     for (const item of sec.items) {
+      const itemFolder =
+        item.type === "imscp" ? join(secFolder, sanitizeFolderName(item.name)) : secFolder;
       for (const file of item.files) {
+        if (!file.fileUrl) continue;
         const safeFile = sanitizeFolderName(file.fileName);
-        const destPath = join(secFolder, safeFile);
+        const destPath = join(itemFolder, safeFile);
 
         try {
           let skippedExisting = false;
@@ -1250,7 +1508,7 @@ export async function downloadEveaMaterials(params: {
 
           let markdownPath: string | undefined;
           const ext = extname(destPath).toLowerCase();
-          if (convertToMarkdown && [".pdf", ".docx", ".pptx"].includes(ext)) {
+          if (convertToMarkdown && [".pdf", ".docx", ".pptx", ".html", ".htm"].includes(ext)) {
             try {
               const parsed = await parseLocalDocument(destPath, { maxChars: 120_000 });
               if (parsed.content && !parsed.isScannedPdf) {

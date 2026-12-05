@@ -1,10 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { detectDateConflict } from "../dist/evea/dates.js";
+import { parseLocalDocument } from "../dist/evea/documents.js";
+import {
+  SUPPORTED_MATERIAL_MODNAMES,
+  mapCourseModuleFiles,
+  parseImscpStructure,
+} from "../dist/evea/service.js";
 import {
   parseAnticiparList,
   parseDetailHtml,
@@ -230,6 +236,136 @@ describe("EVEA upload guardrails", () => {
     } finally {
       if (prev === undefined) delete process.env.UTMACH_ALLOW_WRITE;
       else process.env.UTMACH_ALLOW_WRITE = prev;
+    }
+  });
+});
+
+describe("EVEA IMSCP materials & HTML parsing", () => {
+  it("incluye imscp en los tipos de módulos soportados por evea_list_materials", () => {
+    assert.ok(SUPPORTED_MATERIAL_MODNAMES.includes("imscp"));
+  });
+
+  it("ordena páginas IMSCP según structure, asigna títulos y filtra assets de eXeLearning", () => {
+    const structure = JSON.stringify([
+      {
+        href: "index.html",
+        title: "API REST - Clima",
+        level: 0,
+        subitems: [
+          { href: "openweather.html", title: "OpenWeather", level: 1, subitems: [] },
+          {
+            href: "weatherstack.html",
+            title: "WeatherStack",
+            level: 1,
+            subitems: [{ href: "reto.html", title: "Reto", level: 2, subitems: [] }],
+          },
+        ],
+      },
+    ]);
+
+    const entries = parseImscpStructure(structure);
+    assert.deepEqual(
+      entries.map((e) => e.href),
+      ["index.html", "openweather.html", "weatherstack.html", "reto.html"]
+    );
+
+    const files = mapCourseModuleFiles("imscp", [
+      { type: "content", filename: "structure", filepath: "/", fileurl: null, content: structure },
+      { type: "file", filename: "base.css", filepath: "/", fileurl: "https://example.edu/base.css", mimetype: "text/css" },
+      { type: "file", filename: "exe_jquery.js", filepath: "/", fileurl: "https://example.edu/exe_jquery.js", mimetype: "application/javascript" },
+      { type: "file", filename: "icon_bulb.png", filepath: "/", fileurl: "https://example.edu/icon_bulb.png", mimetype: "image/png" },
+      { type: "file", filename: "exe_powered_logo.png", filepath: "/", fileurl: "https://example.edu/exe_powered_logo.png", mimetype: "image/png" },
+      { type: "file", filename: "_intef_bg.png", filepath: "/", fileurl: "https://example.edu/_intef_bg.png", mimetype: "image/png" },
+      { type: "file", filename: "_intef_menu.gif", filepath: "/", fileurl: "https://example.edu/_intef_menu.gif", mimetype: "image/gif" },
+      { type: "file", filename: "img10.png", filepath: "/", fileurl: "https://example.edu/img10.png", mimetype: "image/png" },
+      { type: "file", filename: "img2.png", filepath: "/", fileurl: "https://example.edu/img2.png", mimetype: "image/png" },
+      { type: "file", filename: "img0.1.png", filepath: "/", fileurl: "https://example.edu/img0.1.png", mimetype: "image/png" },
+      { type: "file", filename: "config.xml", filepath: "/", fileurl: "https://example.edu/config.xml", mimetype: "application/xml" },
+      { type: "file", filename: "reto.html", filepath: "/", fileurl: "https://example.edu/reto.html", mimetype: "text/html" },
+      { type: "file", filename: "guia.pdf", filepath: "/docs/", fileurl: "https://example.edu/docs/guia.pdf", mimetype: "application/pdf" },
+      { type: "file", filename: "openweather.html", filepath: "/", fileurl: "https://example.edu/openweather.html", mimetype: "text/html" },
+      { type: "file", filename: "index.html", filepath: "/", fileurl: "https://example.edu/index.html", mimetype: "text/html" },
+      { type: "file", filename: "weatherstack.html", filepath: "/", fileurl: "https://example.edu/weatherstack.html", mimetype: "text/html" },
+    ]);
+
+    assert.deepEqual(
+      files.map((f) => f.fileName),
+      ["index.html", "openweather.html", "weatherstack.html", "reto.html", "guia.pdf", "img0.1.png", "img2.png", "img10.png"]
+    );
+    assert.equal(files[0].title, "API REST - Clima");
+    assert.equal(files[3].title, "Reto");
+    assert.equal(files[4].title, undefined);
+  });
+
+  it("hace fallback a HTMLs y documentos cuando un IMSCP no trae structure", () => {
+    const files = mapCourseModuleFiles("imscp", [
+      { type: "file", filename: "tema2.html", filepath: "/", fileurl: "https://example.edu/tema2.html" },
+      { type: "file", filename: "base.css", filepath: "/", fileurl: "https://example.edu/base.css" },
+      { type: "file", filename: "index.html", filepath: "/", fileurl: "https://example.edu/index.html" },
+    ]);
+    assert.deepEqual(
+      files.map((f) => f.fileName),
+      ["index.html", "tema2.html"]
+    );
+  });
+
+  it("preserva enlaces url y omite entradas sin fileurl en otros módulos", () => {
+    const urlFiles = mapCourseModuleFiles("url", [
+      { type: "url", filename: "Enlace externo", fileurl: "https://example.org/doc" },
+    ]);
+    assert.equal(urlFiles.length, 1);
+    assert.equal(urlFiles[0].fileUrl, "https://example.org/doc");
+
+    const bookFiles = mapCourseModuleFiles("book", [
+      { type: "content", filename: "structure", fileurl: null, content: "[]" },
+      { type: "file", filename: "index.html", fileurl: "https://example.edu/book/1/index.html" },
+    ]);
+    assert.equal(bookFiles.length, 1);
+    assert.equal(bookFiles[0].fileName, "index.html");
+  });
+
+  it("convierte páginas HTML estilo eXeLearning a Markdown limpio sin scripts ni estilos", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "utmach-mcp-html-"));
+    try {
+      const htmlPath = join(tmpDir, "ejercicio.html");
+      writeFileSync(
+        htmlPath,
+        `<!DOCTYPE html>
+        <html lang="es">
+          <head>
+            <title>Ejercicio #1 – Cliente REST</title>
+            <style>.hidden { display: none; }</style>
+            <script>console.log("ignore");</script>
+          </head>
+          <body>
+            <script>document.body.className += " js";</script>
+            <h1>Ejercicio #1 – Cliente REST</h1>
+            <ol>
+              <li>Abrir Node-RED</li>
+              <li>Crear flujo HTTP</li>
+            </ol>
+            <p><img src="img0.1.png" alt="Flujo" /><img src="data:image/png;base64,AAA" /></p>
+          </body>
+        </html>`,
+        "utf8"
+      );
+
+      const parsed = await parseLocalDocument(htmlPath);
+      assert.equal(parsed.format, "html");
+      assert.ok(parsed.content.includes("Ejercicio #1 – Cliente REST"));
+      assert.ok(parsed.content.includes("Abrir Node-RED"));
+      assert.ok(!parsed.content.includes("console.log"));
+      assert.ok(!parsed.content.includes("document.body.className"));
+      assert.ok(!parsed.content.includes("display: none"));
+      assert.deepEqual(parsed.imageRefs, ["img0.1.png"]);
+
+      const imgPath = join(tmpDir, "captura.png");
+      writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const parsedImg = await parseLocalDocument(imgPath);
+      assert.equal(parsedImg.format, "image");
+      assert.equal(parsedImg.localPath, imgPath);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
