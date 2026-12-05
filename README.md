@@ -1,10 +1,10 @@
 # utmach-mcp
 
-[![npm version](https://img.shields.io/npm/v/utmach-mcp.svg?style=flat)](https://www.npmjs.com/package/utmach-mcp)
-[![CI](https://github.com/tcuenca1/utmach-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/tcuenca1/utmach-mcp/actions/workflows/ci.yml)
 [![Licencia: MIT](https://img.shields.io/badge/Licencia-MIT-blue.svg?style=flat)](./LICENSE)
+[![npm](https://img.shields.io/npm/v/utmach-mcp.svg?style=flat)](https://www.npmjs.com/package/utmach-mcp)
+[![CI](https://img.shields.io/github/actions/workflow/status/tcuenca1/utmach-mcp/ci.yml?style=flat&label=CI)](https://github.com/tcuenca1/utmach-mcp/actions/workflows/ci.yml)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6.svg?style=flat)](https://www.typescriptlang.org/)
-[![Node.js >= 20](https://img.shields.io/badge/Node.js-%3E%3D20-339933.svg?style=flat)](https://nodejs.org)
+[![Node.js >= 20](https://img.shields.io/badge/Node.js-%3E%3D20-339933.svg?style=flat)](https://nodejs.org/)
 
 Servidor **MCP (Model Context Protocol)** + CLI operativa en TypeScript para conectar agentes de IA (**Antigravity**, **Claude Code**, **Cursor**, **VS Code Copilot**, etc.) a los portales académicos de la **Universidad Técnica de Machala (UTMACH)**:
 
@@ -31,16 +31,14 @@ Servidor **MCP (Model Context Protocol)** + CLI operativa en TypeScript para con
 
 ---
 
-## Requisitos
+## Puesta en marcha
+
+### Requisitos
 
 * **[Node.js](https://nodejs.org) ≥ 20**
 * **Google Chrome** o **Microsoft Edge** instalado *(Playwright reutiliza tu navegador local sin descargar binarios de Chromium)*.
 
----
-
-## Instalación
-
-### Un solo comando (recomendado)
+### Instalación y ejecución
 
 ```bash
 npm install -g utmach-mcp
@@ -61,10 +59,6 @@ npm link
 
 *(Si prefieres no ejecutar `npm link`, puedes reemplazar `utmach` por `node dist/cli/index.js` en todos los comandos).*
 </details>
-
----
-
-## Primeros pasos
 
 ### 1. Inicia sesión en EVEA Moodle
 
@@ -194,6 +188,8 @@ npm run typecheck   # Verificación de tipos TypeScript
 npm run build       # Compilación a dist/
 npm test            # Compila y ejecuta tests unitarios (node:test)
 ```
+
+---
 
 ## Licencia y autoría
 
