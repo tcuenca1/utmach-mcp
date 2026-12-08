@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -366,6 +367,100 @@ describe("EVEA IMSCP materials & HTML parsing", () => {
       assert.equal(parsedImg.localPath, imgPath);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("MCP stdio stdout protection & PDF parser silence", () => {
+  it("parseLocalDocument no emite warnings de pdfjs-dist a console.log/stdout", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "utmach-mcp-pdf-"));
+    const logged = [];
+    const origLog = console.log;
+    console.log = (...args) => {
+      logged.push(args.join(" "));
+    };
+    try {
+      // PDF mínimo con xref desfasado a propósito para disparar "Warning: Indexing all PDF objects" en pdfjs-dist si verbosity != ERRORS
+      const pdfContent = [
+        "%PDF-1.4",
+        "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+        "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+        "4 0 obj << /Length 68 >> stream",
+        "BT /F1 12 Tf 10 100 Td (Hola UTMACH IoT prueba de extraccion de texto limpio) Tj ET",
+        "endstream endobj",
+        "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+        "xref",
+        "0 6",
+        "0000000000 65535 f ",
+        "0000000009 00000 n ",
+        "0000000058 00000 n ",
+        "0000000115 00000 n ",
+        "0000000240 00000 n ",
+        "0000000350 00000 n ",
+        "trailer << /Size 6 /Root 1 0 R >>",
+        "startxref",
+        "420",
+        "%%EOF",
+      ].join("\n");
+      const pdfPath = join(tmpDir, "test.pdf");
+      writeFileSync(pdfPath, pdfContent, "utf8");
+
+      const parsed = await parseLocalDocument(pdfPath);
+      assert.equal(parsed.format, "pdf");
+      assert.ok(parsed.content.includes("Hola UTMACH IoT"));
+      assert.deepEqual(logged, [], `pdfjs-dist escribió en console.log: ${logged.join(" | ")}`);
+    } finally {
+      console.log = origLog;
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("el servidor MCP responde JSON-RPC válido por stdout con el canal protegido", async () => {
+    const child = spawn(process.execPath, ["dist/mcp/server.js"], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    try {
+      const responseLine = await new Promise((resolvePromise, rejectPromise) => {
+        let buffer = "";
+        const timer = setTimeout(() => {
+          rejectPromise(new Error("Timeout esperando respuesta initialize del servidor MCP"));
+        }, 5000);
+
+        child.stdout.on("data", (chunk) => {
+          buffer += chunk.toString("utf8");
+          const nl = buffer.indexOf("\n");
+          if (nl !== -1) {
+            clearTimeout(timer);
+            resolvePromise(buffer.slice(0, nl));
+          }
+        });
+
+        child.on("error", (err) => {
+          clearTimeout(timer);
+          rejectPromise(err);
+        });
+
+        const initReq = JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "test-client", version: "1.0.0" },
+          },
+        });
+        child.stdin.write(`${initReq}\n`);
+      });
+
+      const parsed = JSON.parse(responseLine);
+      assert.equal(parsed.jsonrpc, "2.0");
+      assert.equal(parsed.id, 1);
+      assert.equal(parsed.result?.serverInfo?.name, "utmach-mcp");
+    } finally {
+      child.kill();
     }
   });
 });

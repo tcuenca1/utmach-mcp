@@ -49,7 +49,13 @@ async function parsePdf(filePath: string, opts: ReadDocOptions): Promise<ParsedD
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const data = new Uint8Array(readFileSync(filePath));
-  const doc = await pdfjs.getDocument({ data, useSystemFonts: true }).promise;
+  const doc = await pdfjs.getDocument({
+    data,
+    useSystemFonts: true,
+    disableFontFace: true,
+    isEvalSupported: false,
+    verbosity: pdfjs.VerbosityLevel.ERRORS,
+  }).promise;
 
   const totalPages = doc.numPages;
   const start = Math.max(1, opts.startPage ?? 1);

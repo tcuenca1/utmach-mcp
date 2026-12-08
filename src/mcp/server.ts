@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { Writable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -29,6 +30,34 @@ import {
   getSiutmachSyllabusTracking,
   submitSiutmachSyllabusTracking,
 } from "../siutmach/service.js";
+
+function createProtectedMcpStdout(): Writable {
+  const rawStdoutWrite = process.stdout.write.bind(process.stdout);
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+
+  // Redirigir cualquier escritura accidental a stdout (ej. warnings de pdfjs-dist)
+  // hacia stderr para no corromper el canal JSON-RPC del transporte stdio.
+  process.stdout.write = stderrWrite as typeof process.stdout.write;
+  console.log = console.error.bind(console);
+  console.info = console.error.bind(console);
+  console.debug = console.error.bind(console);
+  console.warn = console.error.bind(console);
+
+  return new Writable({
+    write(chunk, encoding, callback) {
+      const ok = Buffer.isBuffer(chunk)
+        ? rawStdoutWrite(chunk)
+        : rawStdoutWrite(chunk, encoding);
+      if (ok) {
+        callback();
+      } else {
+        process.stdout.once("drain", () => callback());
+      }
+    },
+  });
+}
+
+const mcpStdout = createProtectedMcpStdout();
 
 const server = new McpServer({
   name: "utmach-mcp",
@@ -506,7 +535,7 @@ server.tool(
 );
 
 async function main() {
-  const transport = new StdioServerTransport();
+  const transport = new StdioServerTransport(process.stdin, mcpStdout);
   await server.connect(transport);
 }
 
